@@ -20,6 +20,7 @@ test('first visit: name, goal, skip placement, land on Learn', async ({ page }) 
 });
 
 test('placement: all right climbs to High School Ready', async ({ page }) => {
+  test.slow(); // up to 30 questions: allow extra time on slower CI machines
   await open(page);
   await page.locator('#nm').fill('Ana');
   await page.locator('#go').click();
