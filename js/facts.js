@@ -27,7 +27,7 @@ export function genFact() {
   if (Math.random() < 0.5) [a, b] = [b, a];
   const divide = Math.random() < 0.3;
   if (divide) {
-    return { type: 'num', fact: key(a, b), tag: 'Fact warm-up', prompt: 'Divide', big: `${a * b} ÷ ${a} =`, answer: b, hint: nudge(a, b), explain: `${a} × ${b} = ${a * b}, so ${a * b} ÷ ${a} = ${b}.` };
+    return { type: 'num', fact: key(a, b), tag: 'Fact warm-up', prompt: 'Divide', big: `${a * b} ÷ ${a} =`, answer: b, hint: `Think: ${a} times what makes ${a * b}?`, explain: `${a} × ${b} = ${a * b}, so ${a * b} ÷ ${a} = ${b}.` };
   }
   return { type: 'num', fact: key(a, b), tag: 'Fact warm-up', prompt: 'Multiply', big: `${a} × ${b} =`, answer: a * b, hint: nudge(a, b), explain: `${strategy(a, b)}` };
 }

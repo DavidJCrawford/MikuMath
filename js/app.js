@@ -92,6 +92,7 @@ function render() {
   const p = store.get();
   if (!p) return renderWelcome();
   applyTheme();
+  document.body.dataset.day = store.today();
   const body = { learn: renderLearn, practice: renderPractice, collection: renderCollection, profile: renderProfile, parent: renderParent }[tab]();
   $app.innerHTML = `<main class="screen">${topbar()}${body}</main>${tabbar()}`;
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { sfx.tap(); tab = b.dataset.tab; parentUnlocked = false; render(); window.scrollTo(0, 0); });
@@ -140,7 +141,7 @@ function renderWelcome() {
     const p = store.create(name);
     p.dailyGoal = onboardGoal;
     store.save();
-    device.protectStorage();
+    afterLoad(p);
     sfx.complete();
     askPlacement(true);
   };
@@ -152,7 +153,7 @@ function renderWelcome() {
 
 function restoreFrom(file) {
   if (!file) return;
-  store.importBackup(file).then(() => { device.protectStorage(); toast('Backup restored!'); sfx.unlock(); tab = 'learn'; render(); })
+  store.importBackup(file).then((p) => { afterLoad(p); toast('Backup restored!'); sfx.unlock(); tab = 'learn'; render(); })
     .catch((err) => toast(err.message || 'Could not read that file'));
 }
 
@@ -342,7 +343,7 @@ function renderCollection() {
   <div class="tabs" role="tablist">${tabs.map(([id, ic, label]) => `<button role="tab" aria-selected="${rewardTab === id}" class="${rewardTab === id ? 'on' : ''}" data-act="rtab" data-arg="${id}"><span>${ic}</span>${label}</button>`).join('')}</div>
   ${body}`;
 }
-ACTIONS.rtab = (id) => { sfx.tap(); songs.stop(); rewardTab = id; render(); };
+ACTIONS.rtab = (id) => { sfx.tap(); songs.stop(); playing = null; rewardTab = id; render(); };
 
 function lockInfo(st) {
   return `<div class="lock"><div class="lock-label">${h(st.label)}${st.need ? `<span>${Math.min(st.have, st.need)}/${st.need}</span>` : ''}</div><div class="bar gold"><i style="width:${st.progress * 100}%"></i></div></div>`;
@@ -419,7 +420,7 @@ function rewardSongs() {
 let playing = null;
 ACTIONS.playsong = (id) => {
   if (playing === id) { songs.stop(); playing = null; return render(); }
-  if (!store.get().settings.sound) toast('Sound is off. Turn it on in Me.');
+  if (!store.get().settings.sound) return toast('Sound is off. Turn it on in Me.');
   playing = id;
   songs.play(songs.SONGS.find((x) => x.id === id), () => { playing = null; if (tab === 'collection') render(); });
   render();
@@ -471,10 +472,8 @@ ACTIONS.buy = (id) => {
 };
 ACTIONS.theme = (id) => { store.get().equipped.theme = id; store.save(); sfx.tap(); render(); };
 ACTIONS.buytheme = (id) => {
-  const p = store.get();
   const t = game.THEMES.find((x) => x.id === id);
-  if (p.notes < t.price) { sfx.wrong(); return toast(`You need ${t.price - p.notes} more music notes`); }
-  p.notes -= t.price; p.collection.push('theme:' + id); p.equipped.theme = id; store.save(); sfx.unlock(); confetti(20); render();
+  buyItem('theme', { ...t, unlock: { price: t.price } }, () => { store.get().equipped.theme = id; });
 };
 
 // ---------- Profile ----------
@@ -523,7 +522,7 @@ function renderProfile() {
   ${credit()}`;
 }
 ACTIONS.sound = () => { const p = store.get(); p.settings.sound = !p.settings.sound; setEnabled(p.settings.sound); store.save(); sfx.tap(); render(); };
-ACTIONS.goal = (v) => { store.get().dailyGoal = +v; store.save(); render(); };
+ACTIONS.goal = (v) => { if (game.setGoal(+v)) { sfx.unlock(); toast('Daily goal reached! +20 🎵'); } render(); };
 ACTIONS.backup = () => store.exportBackup().then((ok) => { if (ok) { toast('Backup saved 💾'); render(); } });
 
 // ---------- Keeping progress safe ----------
@@ -596,14 +595,24 @@ ACTIONS.restore = () => {
   };
   f.click();
 };
+ACTIONS.undorestore = () => modal(`<div class="center stack"><h2>Undo the last restore?</h2><p class="muted">The progress from before the restore comes back, and the restored progress is replaced.</p><button class="btn pink wide" data-m="y">Undo restore</button><button class="btn ghost wide" data-m="n">Cancel</button></div>`, (el, close) => {
+  el.querySelector('[data-m=n]').onclick = close;
+  el.querySelector('[data-m=y]').onclick = () => { close(); const p = store.undoRestore(); if (p) { afterLoad(p); toast('Restore undone'); } render(); };
+});
 ACTIONS.parent = () => {
   const p = store.get();
   if (parentUnlocked) { tab = 'parent'; return render(); }
-  pinPad(p.parent.pin ? 'Enter parent PIN' : 'Set a parent PIN', (pin) => {
-    if (!p.parent.pin) { p.parent.pin = pin; store.save(); }
-    else if (pin !== p.parent.pin) { toast('Wrong PIN'); return false; }
-    parentUnlocked = true; tab = 'parent'; render(); window.scrollTo(0, 0); return true;
-  }, p.parent.pin ? '' : 'Choose 4 digits. You’ll need them to open the parent area.');
+  const enter = () => { parentUnlocked = true; tab = 'parent'; render(); window.scrollTo(0, 0); };
+  if (p.parent.pin) {
+    return pinPad('Enter parent PIN', (pin) => { if (pin !== p.parent.pin) { toast('Wrong PIN'); return false; } enter(); });
+  }
+  // A new PIN is typed twice, so a slip of the finger can't lock the parent out.
+  pinPad('Set a parent PIN', (first) => {
+    setTimeout(() => pinPad('Type it again', (second) => {
+      if (second !== first) { toast('Those didn’t match. Try again.'); return; }
+      p.parent.pin = first; store.save(); enter();
+    }, 'Type the same 4 digits to confirm.'));
+  }, 'Choose 4 digits. You’ll need them to open the parent area.');
 };
 
 function pinPad(title, done, note = '') {
@@ -722,6 +731,7 @@ function renderParent() {
   <div class="card settings">
     <div class="list-row"><div class="grow"><h3>Parent PIN</h3><div class="small muted">Change the 4 digits that open this area.</div></div><button class="btn ghost sm" data-act="newpin">Change</button></div>
     <div class="list-row"><div class="grow"><h3>Placement check</h3><div class="small muted">Re-run the check to move her starting level.</div></div><button class="btn ghost sm" data-act="placement">Start</button></div>
+    ${store.canUndoRestore() ? `<div class="list-row"><div class="grow"><h3>Undo the last restore</h3><div class="small muted">Puts back the progress that the last backup restore replaced.</div></div><button class="btn ghost sm" data-act="undorestore">Undo</button></div>` : ''}
     <div class="list-row"><div class="grow"><h3 style="color:var(--bad)">Reset all progress</h3><div class="small muted">Save a backup first. This can’t be undone.</div></div><button class="btn bad sm" data-act="wipe">Reset</button></div>
   </div>`;
 }
@@ -749,6 +759,7 @@ function startLesson(mode, arg) {
     input: '', sel: null, phase: 'answer', showHint: false,
     started: Date.now(), qStart: Date.now(), active: 0,
     placement: {},   // skillId -> true/false
+    bySkill: {},     // skillId -> { ok, n } first-try results, for scoring reviews per skill
     block: 0,        // index into UNITS of the level being checked
   };
   window.scrollTo(0, 0);
@@ -756,6 +767,30 @@ function startLesson(mode, arg) {
 }
 
 function currentQ() { return lesson.qs[lesson.i]; }
+
+// Test hook for the end-to-end tests, only when the address has ?e2e. It reads the current question and
+// works out what to type (or tap) to answer it correctly, checked with the same isCorrect() the lesson uses.
+if (new URLSearchParams(location.search).has('e2e') && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  const plain = (n) => String(Math.round(n * 1e6) / 1e6).replace('-', '−');
+  window.__mikumath = {
+    question: () => (lesson && lesson.phase !== 'done' ? currentQ() : null),
+    solve() {
+      const q = this.question();
+      if (!q) return null;
+      if (q.type === 'choice') return { choice: q.choices.indexOf(q.answer) };
+      const tries = [q.canon, q.answerText, plain(q.answer), q.answer?.toFixed?.(2)].filter((x) => x != null).map((x) => String(x).replace(/-/g, '−'));
+      const input = tries.find((t) => /^[−\d./]+$/.test(t) && isCorrect(q, { input: t, sel: null }));
+      return { input: input ?? null };
+    },
+    wrong() {
+      const q = this.question();
+      if (!q) return null;
+      if (q.type === 'choice') return { choice: q.choices.findIndex((c) => c !== q.answer) };
+      const input = ['987654', '1', '0'].find((t) => !isCorrect(q, { input: t, sel: null }));
+      return { input };
+    },
+  };
+}
 
 function keypadKeys(q) {
   // All keys stay live: dimming '−' or '.' would give the answer away.
@@ -806,7 +841,11 @@ function renderLesson() {
 
   document.getElementById('quit').onclick = () => modal(`<div class="center stack"><h2>Leave this lesson?</h2><p class="muted">You’ll lose progress in this lesson.</p><button class="btn wide" data-m="n">Keep going</button><button class="btn ghost wide" data-m="y">Leave</button></div>`, (el, close) => {
     el.querySelector('[data-m=n]').onclick = close;
-    el.querySelector('[data-m=y]').onclick = () => { close(); lesson = null; render(); };
+    el.querySelector('[data-m=y]').onclick = () => {
+      // The minutes still count towards the parent chart, even though the lesson wasn't finished.
+      store.dayRecord().seconds += Math.round(lesson.active / 1000); store.save();
+      close(); lesson = null; render();
+    };
   });
   if (fb) {
     document.getElementById('cont').onclick = next;
@@ -859,6 +898,7 @@ function check() {
   if (first) {
     if (q.skill && L.mode !== 'warmup') learn.record(q.skill, ok);
     if (L.mode === 'placement') L.placement[q.skill] = ok;
+    if (q.skill) { const s = (L.bySkill[q.skill] ||= { ok: 0, n: 0 }); s.n++; if (ok) s.ok++; }
     if (ok) L.correct++;
   }
   if (ok) {
@@ -873,7 +913,8 @@ function check() {
     // Re-ask a fresh version of a missed question at the end (not in placement).
     if (first && L.mode !== 'placement' && L.retries < 4) {
       const sk = skillById(q.skill);
-      const again = L.mode === 'warmup' ? genFact() : { ...sk.gen(q.diff), skill: q.skill, diff: q.diff };
+      // Warm-up: ask the same fact again, as the spec says. Lessons: a fresh question on the same skill.
+      const again = L.mode === 'warmup' ? { ...q } : { ...sk.gen(q.diff), skill: q.skill, diff: q.diff };
       L.qs.push({ ...again, retry: true });
       L.retries++;
     }
@@ -921,9 +962,8 @@ function finish() {
     const r = learn.finishSkillLesson(L.arg, L.correct, n);
     res.levelUp = r.levelUp ? r.newLevel : null;
   } else if (L.mode === 'review') {
-    const bySkill = {};
-    L.qs.filter((q) => !q.retry).forEach((q, i) => { (bySkill[q.skill] ||= []).push(i); });
-    for (const id of Object.keys(bySkill)) learn.finishSkillLesson(id, Math.round(pct * bySkill[id].length), bySkill[id].length, { review: true });
+    // Each skill is scored on its own first-try answers, so one weak skill isn't hidden by the others.
+    for (const [id, s] of Object.entries(L.bySkill)) learn.finishSkillLesson(id, s.ok, s.n, { review: true });
     res.quests.push(...game.questEvent('review'));
   } else if (L.mode === 'placement') {
     res.startUnit = learn.applyPlacement(L.placement);
@@ -1053,12 +1093,30 @@ function credit() {
 }
 
 // ---------- boot ----------
+// Steps that follow any change of profile: opening the app, creating a profile, restoring a backup.
+function afterLoad(p) {
+  setEnabled(p.settings.sound);
+  game.checkStreak();
+  return device.protectStorage();
+}
 const p = store.load();
-if (p) { setEnabled(p.settings.sound); game.checkStreak(); }
+if (p) afterLoad(p).then(() => refresh());
 render();
 // Ask the browser to keep MikuMath's data, and redraw when the answer (or Chrome's install offer) arrives.
-const refresh = () => { if (store.get() && !lesson && !document.querySelector('.arcade, .modal-back')) render(); };
-if (p) device.protectStorage().then(refresh);
+function refresh() { if (store.get() && !lesson && !document.querySelector('.arcade, .modal-back')) render(); }
+// The app can stay open for days on an iPad: re-check the streak and the day when it comes back.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !store.get()) return;
+  const before = JSON.stringify(store.get().streak);
+  game.checkStreak();
+  if (JSON.stringify(store.get().streak) !== before || document.body.dataset.day !== store.today()) refresh();
+});
+// Another window on this device (a browser tab and the installed app) saved progress: load it, so the
+// two windows don't overwrite each other.
+window.addEventListener('storage', (e) => {
+  if (e.key !== store.KEY || lesson) return;
+  if (e.newValue) { store.load(); refresh(); }
+});
 device.onInstallChange(refresh);
 document.addEventListener('pointerdown', unlock, { once: true });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -27,13 +27,13 @@ Not goals:
 
 | Decision | Choice | Why |
 |---|---|---|
-| Hosting | GitHub Pages from `main` in `DavidJCrawford/Mathu` | Free, static, no server |
+| Hosting | GitHub Pages from `main` in `DavidJCrawford/MikuMath` (public). The old `DavidJCrawford/Mathu` repo and site are left as they were | Free, static, no server |
 | Stack | Plain HTML/CSS/ES modules, no build step | Nothing to maintain; edit and push |
 | Target device | iPad (portrait and landscape) and Chromebook or laptop, 768–1366 px wide | Her devices. Tested on a MacBook too. Progress is per device and browser; move it with a backup file |
 | Input | **On-screen keypad** (0–9 . − / ⌫ C), plus a hardware keyboard if attached | The iOS keyboard covers half the screen and offers letters. Keys are never dimmed, so the keypad never hints at the answer's sign or form |
 | Storage | `localStorage` key `mathu.profile.v1`, auto-saved after every answer. The app asks for **persistent storage** (`navigator.storage.persist()`) so the browser won't clear it to free up space | Works offline. No account. Chrome grants persistence quietly (installed apps and well-used sites); Safari grants it to Home Screen apps |
-| Backup | **Save backup** exports a JSON file through the share sheet ("Save to Files") or as a download, and records the date. **Restore** imports it | Safari clears a site's data after 7 days of Safari use without a visit, unless it is on the Home Screen. Home Screen apps keep separate storage from Safari, so progress moves across with a backup file |
-| Offline | Service worker (network first, cache fallback) and a web app manifest | Works without Wi-Fi once loaded; installable via "Add to Home Screen" |
+| Backup | **Save backup** exports a JSON file through the share sheet ("Save to Files") or as a download, and records the date. **Restore** imports it, after cleaning every field (see the technical guide). The progress it replaces is kept, and the parent area can **Undo the last restore** | Safari clears a site's data after 7 days of Safari use without a visit, unless it is on the Home Screen. Home Screen apps keep separate storage from Safari, so progress moves across with a backup file |
+| Offline | Service worker (network first, cache fallback after 4 s on a slow network; only good responses are cached) and a web app manifest. All modules, character art and icons are precached | Works without Wi-Fi once loaded; installable via "Add to Home Screen" |
 | Sound | Web Audio synth chimes and chiptune songs, all made in code. Mute in settings | No audio files or licensing |
 | Art | Hatsune Miku image credited to Crypton Future Media under the Piapro Character License (non-commercial fan use), plus 9 original characters from images supplied by the family. Each has a 256 px face portrait and 640 px full art (WebP, about 490 KB for all 20) in `assets/chars/` | She likes Miku. Credit line on the welcome and profile screens |
 
@@ -255,7 +255,7 @@ Tone: always encouraging. Wrong answers get messages like "Close! Have a look at
 {
   version: 1, name, created, xp, notes, dailyGoal,
   streak: { count, last, best, freezes },
-  days: { 'YYYY-MM-DD': { xp, seconds, correct, answered } },
+  days: { 'YYYY-MM-DD': { xp, seconds, correct, answered, goalPaid } },
   skills: { [id]: { level, attempts, correct, recent: [0|1…20], last, due, reviews } },
   facts: { 'axb': { seen, wrong, ms } },
   collection: [stickerId | 'theme:id' | 'char:id' | 'song:id'], equipped: { theme, char, song },
@@ -264,18 +264,26 @@ Tone: always encouraging. Wrong answers get messages like "Close! Have a look at
 }
 ```
 
-Time on task counts each question's time, capped at 90 s, so idle time is mostly excluded.
+Time on task counts each question's time, capped at 90 s, so idle time is mostly excluded. Time in a lesson she leaves early still counts.
+
+The daily-goal reward (+20 notes and the streak) is paid once a day, when today's XP first reaches the goal; `goalPaid` records it. Changing the goal mid-day can pay it (lowering it below today's XP) but never pays it twice.
+
+Saved data is cleaned by `store.sanitise()` every time it is loaded or restored: unknown fields are dropped, numbers are clamped, ids and dates must match their patterns, and text can't contain HTML. A backup restore also keeps the replaced profile under `mathu.profile.v1.before-restore` until it is undone or replaced by the next restore.
 
 ## 9. Quality checks
 
-- `npm test` (`node tests/generators.test.js`) makes **400 questions per skill per difficulty** (about 122 000) and checks each one:
+See [technical.md](technical.md#testing) for how to run them.
+
+- **Question generators** (`npm run test:generators`): **400 questions per skill per difficulty** (about 122 000), each checked for:
   - no `undefined`, `NaN` or `Infinity` in the text
-  - numeric answers are finite and accepted when typed back
-  - fraction checkers accept their own canonical answer
-  - multiple-choice answers are among the choices, with no duplicates
-  - every typed question has a hint.
-- It also builds 20 lessons per skill and checks each has all 8 questions.
-- Manual pass on iPad-sized viewports (portrait 820 × 1180, landscape 1180 × 820).
+  - numeric answers that are finite and accepted when typed back
+  - fraction checkers that accept their own canonical answer
+  - multiple-choice answers among the choices, with no duplicates
+  - a hint on every typed question
+  - 8 questions in every lesson, and 6 placement skills per level.
+- **Unit tests** (`npm run test:unit`, 61 tests): answer parsing and number formatting; saving, loading, cleaning and restoring profiles (including hostile backup files); XP, ranks, daily goal, streaks, freezes (including across a daylight-saving change), quests, stickers and unlock rules; stars, spaced review, placement and the next skill; fact strategies and hints; song notation; catalogue rules; the offline file list.
+- **End-to-end tests** (`npm run test:e2e`, 21 tests × 3 devices): the real app in Chromium at Chromebook size (1366 × 650) and WebKit as an iPad and an iPhone. They cover first visit, placement, skill lessons (right and wrong answers, retries, keyboard), quitting, warm-up and Star Blaster, review, the quest Go buttons, the daily goal and Star Cruiser, buying a theme, saving and restoring a backup, a hostile backup, the parent PIN and Undo restore. Every test fails on any error in the page, and every screen is checked for sideways overflow.
+- **CI:** GitHub Actions runs all three on every push and pull request.
 
 ## 10. Roadmap / ideas
 
@@ -290,6 +298,18 @@ Time on task counts each question's time, capped at 90 s, so idle time is mostly
 
 ## 11. Changelog
 
+- **2026-12-12:** Moved to the new **DavidJCrawford/MikuMath** repo (public, GitHub Pages at /MikuMath/). Both addresses are on the same origin (`davidjcrawford.github.io`) and use the same storage key, so in the same browser her progress is already there at the new address. A Home Screen app keeps its own storage, so moving one means saving a backup in the old app, adding the new address to the Home Screen and restoring. The service worker's cache is now named `mikumath-vN` and only deletes its own old versions, so it never clears the old site's offline copy. Code review fixes:
+  - Saved data and backup files are cleaned on load and restore, so a damaged or hand-edited file can't inject HTML or stop the app from opening. The parent area can undo the last restore.
+  - Daily goal: lowering it mid-day now counts, and raising it again can't pay the reward twice. A streak freeze now works even if the app stayed open over the missed day, and across daylight-saving changes.
+  - Reviews score each skill on its own answers, not the whole lesson's.
+  - A missed warm-up fact is asked again (was a random new one).
+  - New parent PINs are typed twice. Themes ask before spending notes, like songs and stickers.
+  - Songs stay silent when sound is off; the song ■ button resets when switching tabs.
+  - Sound setting and streak are applied after a restore or a new profile, not just on reload.
+  - Time in a lesson she leaves early counts towards the parent chart.
+  - Two windows on one device no longer overwrite each other's progress.
+  - Service worker: only good responses are cached, the page fallback is only for pages, slow networks fall back to the cache after 4 s, and character art and icons are precached.
+  - Added unit tests, end-to-end tests on three devices, CI and a technical guide.
 - **2026-12-12:** Renamed the app **MikuMath** (her choice): wordmark, welcome, page title, Home Screen name, backup file names and the first song. The repo, the web address and the saved-data key (`mathu.profile.v1`) keep the old name, so nothing is lost and old backup files still restore.
 - **2026-12-12:** Keeping progress safe: asks the browser for persistent storage; tracks the last backup and reminds after 7 days; Home Screen guide for iPad/iPhone and an Install button for Chrome; Me screen shows backup, protection and install status; welcome screen in a Home Screen app offers to restore.
 - **2026-12-12:** "Finish 2 lessons" quest gets a Go button that scrolls to the Up next skill.

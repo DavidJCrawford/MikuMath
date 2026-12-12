@@ -102,32 +102,50 @@ export function checkStreak() {
   if (!s.last) return;
   const gap = daysBetween(s.last, store.today());
   if (gap <= 1) return;
-  if (gap === 2 && s.freezes > 0) { s.freezes--; s.last = store.today(new Date(Date.now() - 86400000)); }
+  if (gap === 2 && s.freezes > 0) {
+    const y = new Date();
+    y.setDate(y.getDate() - 1); // calendar arithmetic, so a daylight-saving change can't skip a day
+    s.freezes--; s.last = store.today(y);
+  }
   else s.count = 0;
   store.save();
 }
 
+// Pay the daily-goal reward and extend the streak, once per day, as soon as today's XP reaches the goal.
+// Returns true the moment it happens. Runs after XP is added and after the goal setting changes, so
+// lowering the goal mid-day still counts and raising it again can't pay the reward twice.
+export function settleGoal() {
+  const p = store.get();
+  const d = store.dayRecord();
+  if (d.goalPaid || d.xp < p.dailyGoal) return false;
+  d.goalPaid = true;
+  p.notes += 20;
+  const t = store.today();
+  if (p.streak.last !== t) {
+    const gap = p.streak.last ? daysBetween(p.streak.last, t) : 99;
+    p.streak.count = gap === 1 ? p.streak.count + 1 : 1;
+    p.streak.last = t;
+    p.streak.best = Math.max(p.streak.best, p.streak.count);
+    if (p.streak.count % 7 === 0) p.streak.freezes = Math.min(p.streak.freezes + 1, 3);
+  }
+  store.save();
+  return true;
+}
+
+export function setGoal(xp) {
+  store.get().dailyGoal = xp;
+  store.save();
+  return settleGoal();
+}
+
 export function addXP(amount) {
+  checkStreak(); // the app may have stayed open since a missed day
   const p = store.get();
   const before = rankInfo(p.xp).rank;
   p.xp += amount;
-  const d = store.dayRecord();
-  const wasMet = d.xp >= p.dailyGoal;
-  d.xp += amount;
-  let goalJustMet = false;
-  if (!wasMet && d.xp >= p.dailyGoal) {
-    goalJustMet = true;
-    const t = store.today();
-    if (p.streak.last !== t) {
-      const gap = p.streak.last ? daysBetween(p.streak.last, t) : 99;
-      p.streak.count = gap === 1 ? p.streak.count + 1 : 1;
-      p.streak.last = t;
-      p.streak.best = Math.max(p.streak.best, p.streak.count);
-      if (p.streak.count % 7 === 0) p.streak.freezes = Math.min(p.streak.freezes + 1, 3);
-    }
-    p.notes += 20;
-  }
+  store.dayRecord().xp += amount;
   store.save();
+  const goalJustMet = settleGoal();
   return { rankUp: rankInfo(p.xp).rank > before, goalJustMet };
 }
 
